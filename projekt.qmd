@@ -1,0 +1,91 @@
+---
+title: "Ekonomické faktory majetkovej kriminality (krádeží) v krajinách EÚ"
+subtitle: "Analytická správa (Data Science v R, 2026/2027)"
+author: "Ivan Kalnyk"
+format:
+  html:
+    embed-resources: true
+    number-sections: true
+    number-depth: 2
+    code-fold: true
+    code-summary: "Kód"
+    code-tools: true
+    toc: true
+    toc-expand: true
+    theme: cosmo
+execute:
+  eval: true
+  echo: true
+  message: false
+  warning: false
+editor: visual
+---
+
+```{r}
+#| label: setup
+library(tidyverse)
+library(tidymodels)
+library(conflicted)
+library(ggrepel)
+library(knitr)
+
+conflicts_prefer(dplyr::filter, dplyr::lag)
+tidymodels_prefer()
+```
+
+# Otázka a teoretické východiská
+
+## Používateľ analýzy a hlavná otázka
+
+Analýza je určená pre **Ministerstvo vnútra Slovenskej republiky (odbor prevencie kriminality)**. Pomáha zhodnotiť, ako si Slovensko stojí v počte registrovaných krádeží v porovnaní s ostatnými krajinami EÚ a ktoré ekonomické či demografické ukazovatele s touto kriminalitou najviac súvisia.
+
+**Hlavná otázka:**
+*Ktoré ekonomické a demografické faktory najviac vysvetľujú rozdiely v počte registrovaných krádeží na 100 000 obyvateľov v krajinách EÚ-27 (2014–2023) a ako presne dokážeme tento ukazovateľ predpovedať?*
+
+## Hypotézy
+
+Na základe ekonomickej teórie stanovujeme tri overiteľné hypotézy:
+
+1. **H1 (urbanizácia):** Krajiny s vyšším podielom mestského obyvateľstva majú v priemere viac registrovaných krádeží na 100 000 obyvateľov.
+2. **H2 (nezamestnanosť):** Vyššia miera nezamestnanosti súvisí s vyšším počtom krádeží na 100 000 obyvateľov.
+3. **H3 (ekonomická úroveň):** Krajiny s vyšším HDP na obyvateľa vykazujú vyšší počet registrovaných krádeží (viac majetkových príležitostí a vyššia miera nahlasovania trestných činov polícii).
+
+## Teoretické východiská
+
+Analýza vychádza z **ekonomického modelu kriminality Garyho Beckera (1968)**. Podľa tejto teórie sa páchateľ majetkovej kriminality rozhoduje racionálne: porovnáva očakávaný zisk z krádeže s nákladmi príležitosti (príjem z legálnej práce) a s rizikom odhalenia a trestu. Vyššia nezamestnanosť alebo inflácia znižujú reálne legálne možnosti a môžu motivovať k majetkovým činom.
+
+Zároveň však pri porovnaní krajín pôsobí efekt príležitosti a nahlasovania: v bohatších a viac urbanizovaných štátoch je väčšia koncentrácia hodnotného majetku, anonymnejšie mestské prostredie a zároveň vyššia dôvera obyvateľov v políciu, takže sa väčšia časť krádeží skutočne zaeviduje v oficiálnych štatistikách.
+
+# Dáta z API
+
+<!-- Doplní sa v ďalšom kroku -->
+
+# Upratanie
+
+<!-- Doplní sa v ďalšom kroku -->
+
+# EDA
+
+<!-- Doplní sa v ďalšom kroku -->
+
+# Modely a predikcia
+
+<!-- Doplní sa v ďalšom kroku -->
+
+# Interpretácia a odporúčanie
+
+<!-- Doplní sa v ďalšom kroku -->
+
+# Rozdelenie práce {.unnumbered}
+
+Projekt bol vypracovaný individuálne.
+
+| Člen | Vedie časti | Podieľa sa na | Commity (počet) |
+|---|---|---|---|
+| Ivan Kalnyk | všetky časti | všetky časti | doplní sa pred odovzdaním |
+
+# Git {.unnumbered}
+
+```text
+# Výstup príkazu `git log --oneline` vložiť tesne pred odovzdaním
+```
