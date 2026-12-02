@@ -59,6 +59,12 @@ wdi_makro <- WDI(
   select(geo, krajina = country, rok, hdp_na_obyv, nezamestnanost,
          urbanizacia, inflacia, hustota_obyv)
 
+# Kontrola jedinečnosti kľúčov (geo, rok) a zhody pred spojením
+duplicity_es <- es_kradeze |> count(geo, rok) |> filter(n > 1)
+duplicity_wb <- wdi_makro  |> count(geo, rok) |> filter(n > 1)
+nesparovane  <- anti_join(es_kradeze, wdi_makro, by = join_by(geo, rok))
+stopifnot(nrow(duplicity_es) == 0, nrow(duplicity_wb) == 0, nrow(nesparovane) == 0)
+
 # 3. Spojenie oboch datasetov podľa kľúča (geo + rok)
 kriminalita_eu <- es_kradeze |>
   left_join(wdi_makro, by = join_by(geo, rok), relationship = "many-to-one") |>

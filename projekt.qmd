@@ -58,11 +58,190 @@ Zároveň však pri porovnaní krajín pôsobí efekt príležitosti a nahlasova
 
 # Dáta z API
 
-<!-- Doplní sa v ďalšom kroku -->
+## Zdroje, premenné a snímka dát
+
+Údaje spájajú dva verejné zdroje pre všetkých **27 členských štátov EÚ** v rokoch **2014–2023** (10 rokov, spolu 270 pozorovaní) cez zložený kľúč `(geo, rok)`:
+
+- **Eurostat API** (balík `eurostat`, dataset `crim_off_cat`):
+  - `kradeze_100k`: registrované krádeže podľa klasifikácie ICCS (`iccs = "ICCS0502"`, *Theft*) na 100 000 obyvateľov (`unit = "P_HTHAB"`).
+- **World Bank API** (balík `WDI`):
+  - `hdp_na_obyv` (`NY.GDP.PCAP.PP.KD`): HDP na obyvateľa v parite kúpnej sily (stále medzinárodné USD).
+  - `nezamestnanost` (`SL.UEM.TOTL.ZS`): miera nezamestnanosti (% pracovnej sily, odhad ILO).
+  - `urbanizacia` (`SP.URB.TOTL.IN.ZS`): podiel mestského obyvateľstva (%).
+  - `inflacia` (`FP.CPI.TOTL.ZG`): medziročná zmena indexu spotrebiteľských cien CPI (%).
+  - `hustota_obyv` (`EN.POP.DNST`): hustota zaľudnenia (obyvatelia na km²).
+
+Skript `R/01_stiahnutie_dat.R` stiahol obe tabuľky z API, zjednotil kód Grécka (Eurostat používa `EL`, World Bank `GR`), skontroloval kľúče pred spojením a uložil lokálnu snímku do priečinka `data/` vrátane stĺpca `datum_stiahnutia`. Následný kód dokumentuje postup stiahnutia (pri renderovaní správy sa nespúšťa, aby bola analýza reprodukovateľná bez prístupu na internet a vždy s rovnakými číslami).
+
+```{r}
+#| label: api-skript
+#| eval: false
+# Reprodukovateľný skript na stiahnutie dát z API (uložený v R/01_stiahnutie_dat.R)
+library(eurostat)
+library(WDI)
+
+dir.create("data", showWarnings = FALSE)
+datum_stiahnutia <- Sys.Date()
+
+# Zoznam 27 členských štátov EÚ (Grécko: EL v Eurostate, GR v World Bank)
+kody_es <- c(
+  "AT", "BE", "BG", "CY", "CZ", "DE", "DK", "EE", "EL",
+  "ES", "FI", "FR", "HR", "HU", "IE", "IT", "LT", "LU",
+  "LV", "MT", "NL", "PL", "PT", "RO", "SE", "SI", "SK"
+)
+kody_wb <- if_else(kody_es == "EL", "GR", kody_es)
+
+# 1. Krádeže na 100 000 obyvateľov z Eurostat API
+es_kradeze <- get_eurostat(
+  "crim_off_cat",
+  filters = list(geo = kody_es, iccs = "ICCS0502", unit = "P_HTHAB"),
+  time_format = "num"
+) |>
+  filter(time >= 2014, time <= 2023) |>
+  mutate(
+    rok          = as.integer(time),
+    kradeze_100k = round(values, 1)
+  ) |>
+  select(geo, rok, kradeze_100k)
+
+# 2. Ekonomické a demografické prediktory z World Bank API
+wdi_makro <- WDI(
+  country = kody_wb,
+  indicator = c(
+    hdp_na_obyv    = "NY.GDP.PCAP.PP.KD",
+    nezamestnanost = "SL.UEM.TOTL.ZS",
+    urbanizacia    = "SP.URB.TOTL.IN.ZS",
+    inflacia       = "FP.CPI.TOTL.ZG",
+    hustota_obyv   = "EN.POP.DNST"
+  ),
+  start = 2014,
+  end   = 2023
+) |>
+  as_tibble() |>
+  mutate(
+    geo            = if_else(iso2c == "GR", "EL", iso2c),
+    rok            = as.integer(year),
+    hdp_na_obyv    = round(hdp_na_obyv, 0),
+    nezamestnanost = round(nezamestnanost, 2),
+    urbanizacia    = round(urbanizacia, 2),
+    inflacia       = round(inflacia, 2),
+    hustota_obyv   = round(hustota_obyv, 1)
+  ) |>
+  select(geo, krajina = country, rok, hdp_na_obyv, nezamestnanost,
+         urbanizacia, inflacia, hustota_obyv)
+
+# Kontrola kľúčov pred spojením: bez duplicít a 100 % zhoda medzi tabuľkami
+duplicity_es <- es_kradeze |> count(geo, rok) |> filter(n > 1)
+duplicity_wb <- wdi_makro  |> count(geo, rok) |> filter(n > 1)
+nesparovane  <- anti_join(es_kradeze, wdi_makro, by = join_by(geo, rok))
+stopifnot(nrow(duplicity_es) == 0, nrow(duplicity_wb) == 0, nrow(nesparovane) == 0)
+
+# Spojenie tabuliek podľa (geo, rok) a uloženie snímky s dátumom stiahnutia
+kriminalita_eu <- es_kradeze |>
+  left_join(wdi_makro, by = join_by(geo, rok), relationship = "many-to-one") |>
+  mutate(datum_stiahnutia = datum_stiahnutia) |>
+  select(geo, krajina, rok, kradeze_100k, hdp_na_obyv, nezamestnanost,
+         urbanizacia, inflacia, hustota_obyv, datum_stiahnutia) |>
+  arrange(geo, rok)
+
+stopifnot(nrow(kriminalita_eu) == nrow(es_kradeze))
+
+write_csv(kriminalita_eu, file.path("data", "kriminalita_eu_snimka.csv"))
+write_rds(kriminalita_eu, file.path("data", "kriminalita_eu_snimka.rds"))
+```
+
+## Načítanie uloženej snímky
+
+Pre celú ďalšiu analýzu načítame uloženú CSV snímku s explicitne zadanými typmi stĺpcov (`col_types`), čím predídeme tichým chybám pri parsovaní dát.
+
+```{r}
+#| label: nacitanie-dat
+# Načítanie snímky dát z priečinka data/ pomocou relatívnej cesty
+kriminalita <- read_csv(
+  file.path("data", "kriminalita_eu_snimka.csv"),
+  col_types = cols(
+    geo              = col_character(),
+    krajina          = col_character(),
+    rok              = col_integer(),
+    kradeze_100k     = col_double(),
+    hdp_na_obyv      = col_double(),
+    nezamestnanost   = col_double(),
+    urbanizacia      = col_double(),
+    inflacia         = col_double(),
+    hustota_obyv     = col_double(),
+    datum_stiahnutia = col_date()
+  )
+)
+
+# Dátum stiahnutia snímky z API a rozmery tabuľky
+datum_api <- kriminalita$datum_stiahnutia[1]
+c(riadky = nrow(kriminalita), stlpce = ncol(kriminalita))
+```
+
+Snímka dát bola stiahnutá z API dňa **`{r} format(datum_api, "%d. %m. %Y")`** a obsahuje **`{r} nrow(kriminalita)` pozorovaní** a **`{r} ncol(kriminalita)` stĺpcov** (27 krajín × 10 rokov).
 
 # Upratanie
 
-<!-- Doplní sa v ďalšom kroku -->
+Pred prieskumnou analýzou overíme štyri veci: či pri načítaní CSV nevznikli chyby parsovania (`problems()`), či má tabuľka tidy tvar a správne typy stĺpcov (`glimpse()`), koľko je chýbajúcich hodnôt a či je kľúč `(geo, rok)` po spojení jedinečný a panel vyvážený.
+
+```{r}
+#| label: kontrola-struktury
+# 1. Kontrola problémov pri načítaní CSV
+nrow(problems(kriminalita))
+
+# 2. Prehľad štruktúry a typov stĺpcov
+glimpse(kriminalita)
+```
+
+Tabuľka je v **tidy formáte**: každý riadok predstavuje jednu krajinu v jednom roku (`geo` + `rok`), každý stĺpec jednu premennú a každá bunka jednu hodnotu. Pri načítaní nevznikli žiadne chyby parsovania (`0` riadkov v `problems()`).
+
+```{r}
+#| label: kontrola-na-a-klucov
+# 3. Počet chýbajúcich hodnôt v každom stĺpci
+colSums(is.na(kriminalita))
+
+# 4. Kontrola jedinečnosti kľúča (geo, rok) po spojení
+duplicity <- kriminalita |>
+  count(geo, rok) |>
+  filter(n > 1)
+
+# 5. Kontrola vyváženosti panelu (počet rokov pre každú krajinu)
+roky_na_krajinu <- kriminalita |>
+  count(geo) |>
+  summarise(
+    pocet_krajin = n(),
+    min_rokov    = min(n),
+    max_rokov    = max(n)
+  )
+
+c(duplicity = nrow(duplicity))
+roky_na_krajinu
+```
+
+**Chýbajúce hodnoty a kľúče:** V tabuľke nie je žiadna chýbajúca hodnota (`0` NA vo všetkých stĺpcoch) ani žiadny duplicitný kľúč (`0` duplicít). Panel je úplne vyvážený: každá z 27 krajín má presne 10 ročných pozorovaní (2014–2023). Absencia chýbajúcich hodnôt je výsledkom zámerného výberu obdobia pri sťahovaní dát: v starších rokoch (pred 2014) mal Eurostat pre viaceré štáty výpadky metodiky ICCS a za rok 2024 neboli pri sťahovaní zverejnené všetky hlásenia, preto sme panel obmedzili na úplné desaťročie 2014–2023 a žiadnu imputáciu sme nepotrebovali.
+
+Pre potreby EDA vytvoríme jednu odvodenú kategóriu `obdobie_covid`, ktorá rozdelí roky na obdobie pred pandémiou (2014–2019), počas pandémie (2020–2021) a po nej (2022–2023).
+
+```{r}
+#| label: odvodene-premenne
+# Pridanie obdobia pandémie pre porovnanie vývoja v EDA
+kriminalita <- kriminalita |>
+  mutate(
+    obdobie_covid = case_when(
+      rok <= 2019 ~ "2014–2019\n(pred COVID)",
+      rok <= 2021 ~ "2020–2021\n(pandémia)",
+      .default    = "2022–2023\n(po pandémii)"
+    ),
+    obdobie_covid = factor(
+      obdobie_covid,
+      levels = c(
+        "2014–2019\n(pred COVID)",
+        "2020–2021\n(pandémia)",
+        "2022–2023\n(po pandémii)"
+      )
+    )
+  )
+```
 
 # EDA
 
