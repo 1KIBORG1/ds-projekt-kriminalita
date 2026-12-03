@@ -2,6 +2,7 @@
 title: "Ekonomické faktory majetkovej kriminality (krádeží) v krajinách EÚ"
 subtitle: "Analytická správa (Data Science v R, 2026/2027)"
 author: "Ivan Kalnyk"
+lang: sk
 format:
   html:
     embed-resources: true
@@ -23,12 +24,14 @@ editor: visual
 
 ```{r}
 #| label: setup
+# Načítanie balíkov použitých v správe
 library(tidyverse)
 library(tidymodels)
 library(conflicted)
 library(ggrepel)
 library(knitr)
 
+# Vyriešenie konfliktov názvov funkcií medzi balíkmi
 conflicts_prefer(dplyr::filter, dplyr::lag)
 tidymodels_prefer()
 ```
@@ -39,22 +42,21 @@ tidymodels_prefer()
 
 Analýza je určená pre **Ministerstvo vnútra Slovenskej republiky (odbor prevencie kriminality)**. Pomáha zhodnotiť, ako si Slovensko stojí v počte registrovaných krádeží v porovnaní s ostatnými krajinami EÚ a ktoré ekonomické či demografické ukazovatele s touto kriminalitou najviac súvisia.
 
-**Hlavná otázka:**
-*Ktoré ekonomické a demografické faktory najviac vysvetľujú rozdiely v počte registrovaných krádeží na 100 000 obyvateľov v krajinách EÚ-27 (2014–2023) a ako presne dokážeme tento ukazovateľ predpovedať?*
+**Hlavná otázka:** *Ktoré ekonomické a demografické faktory najviac vysvetľujú rozdiely v počte registrovaných krádeží na 100 000 obyvateľov v krajinách EÚ-27 (2014–2023) a ako presne dokážeme tento ukazovateľ predpovedať?*
 
 ## Hypotézy
 
 Na základe ekonomickej teórie stanovujeme tri overiteľné hypotézy:
 
-1. **H1 (urbanizácia):** Krajiny s vyšším podielom mestského obyvateľstva majú v priemere viac registrovaných krádeží na 100 000 obyvateľov.
-2. **H2 (nezamestnanosť):** Vyššia miera nezamestnanosti súvisí s vyšším počtom krádeží na 100 000 obyvateľov.
-3. **H3 (ekonomická úroveň):** Krajiny s vyšším HDP na obyvateľa vykazujú vyšší počet registrovaných krádeží (viac majetkových príležitostí a vyššia miera nahlasovania trestných činov polícii).
+1.  **H1 (urbanizácia):** Krajiny s vyšším podielom mestského obyvateľstva majú v priemere viac registrovaných krádeží na 100 000 obyvateľov.
+2.  **H2 (nezamestnanosť):** Vyššia miera nezamestnanosti súvisí s vyšším počtom krádeží na 100 000 obyvateľov.
+3.  **H3 (ekonomická úroveň):** Krajiny s vyšším HDP na obyvateľa vykazujú vyšší počet registrovaných krádeží (viac majetkových príležitostí a vyššia miera nahlasovania trestných činov polícii).
 
 ## Teoretické východiská
 
 Analýza vychádza z **ekonomického modelu kriminality Garyho Beckera (1968)**. Podľa tejto teórie sa páchateľ majetkovej kriminality rozhoduje racionálne: porovnáva očakávaný zisk z krádeže s nákladmi príležitosti (príjem z legálnej práce) a s rizikom odhalenia a trestu. Vyššia nezamestnanosť alebo inflácia znižujú reálne legálne možnosti a môžu motivovať k majetkovým činom.
 
-Zároveň však pri porovnaní krajín pôsobí efekt príležitosti a nahlasovania: v bohatších a viac urbanizovaných štátoch je väčšia koncentrácia hodnotného majetku, anonymnejšie mestské prostredie a zároveň vyššia dôvera obyvateľov v políciu, takže sa väčšia časť krádeží skutočne zaeviduje v oficiálnych štatistikách.
+Zároveň však pri porovnaní krajín pôsobí **efekt príležitosti a nahlasovania**: v bohatších a viac urbanizovaných štátoch je väčšia koncentrácia hodnotného majetku, anonymnejšie mestské prostredie a zároveň vyššia dôvera obyvateľov v políciu, takže sa väčšia časť krádeží skutočne zaeviduje v oficiálnych štatistikách.
 
 # Dáta z API
 
@@ -173,9 +175,8 @@ kriminalita <- read_csv(
   )
 )
 
-# Dátum stiahnutia snímky z API a rozmery tabuľky
+# Dátum stiahnutia snímky z API (použijeme ho v texte aj v dashboarde)
 datum_api <- kriminalita$datum_stiahnutia[1]
-c(riadky = nrow(kriminalita), stlpce = ncol(kriminalita))
 ```
 
 Snímka dát bola stiahnutá z API dňa **`{r} format(datum_api, "%d. %m. %Y")`** a obsahuje **`{r} nrow(kriminalita)` pozorovaní** a **`{r} ncol(kriminalita)` stĺpcov** (27 krajín × 10 rokov).
@@ -186,36 +187,44 @@ Pred prieskumnou analýzou overíme štyri veci: či pri načítaní CSV nevznik
 
 ```{r}
 #| label: kontrola-struktury
-# 1. Kontrola problémov pri načítaní CSV
-nrow(problems(kriminalita))
-
-# 2. Prehľad štruktúry a typov stĺpcov
+# Prehľad štruktúry tabuľky a dátových typov jednotlivých stĺpcov
 glimpse(kriminalita)
 ```
 
-Tabuľka je v **tidy formáte**: každý riadok predstavuje jednu krajinu v jednom roku (`geo` + `rok`), každý stĺpec jednu premennú a každá bunka jednu hodnotu. Pri načítaní nevznikli žiadne chyby parsovania (`0` riadkov v `problems()`).
+Tabuľka je v **tidy formáte**: každý riadok predstavuje jednu krajinu v jednom roku (`geo` + `rok`), každý stĺpec jednu premennú a každá bunka jednu hodnotu.
 
 ```{r}
 #| label: kontrola-na-a-klucov
-# 3. Počet chýbajúcich hodnôt v každom stĺpci
-colSums(is.na(kriminalita))
+# Kontrola chýb parsovania, chýbajúcich hodnôt, duplicít kľúča (geo, rok) a vyváženosti panelu
+chyby_csv <- problems(kriminalita)
 
-# 4. Kontrola jedinečnosti kľúča (geo, rok) po spojení
 duplicity <- kriminalita |>
   count(geo, rok) |>
   filter(n > 1)
 
-# 5. Kontrola vyváženosti panelu (počet rokov pre každú krajinu)
 roky_na_krajinu <- kriminalita |>
-  count(geo) |>
-  summarise(
-    pocet_krajin = n(),
-    min_rokov    = min(n),
-    max_rokov    = max(n)
-  )
+  count(geo)
 
-c(duplicity = nrow(duplicity))
-roky_na_krajinu
+# Súhrnná tabuľka kontrol čistoty dát
+tibble(
+  Kontrola = c(
+    "Chyby pri načítaní CSV (problems)",
+    "Chýbajúce hodnoty (celkovo NA)",
+    "Duplicitné kľúče (geo, rok)",
+    "Počet krajín v paneli",
+    "Minimum rokov na krajinu",
+    "Maximum rokov na krajinu"
+  ),
+  Výsledok = c(
+    nrow(chyby_csv),
+    sum(is.na(kriminalita)),
+    nrow(duplicity),
+    nrow(roky_na_krajinu),
+    min(roky_na_krajinu$n),
+    max(roky_na_krajinu$n)
+  )
+) |>
+  kable()
 ```
 
 **Chýbajúce hodnoty a kľúče:** V tabuľke nie je žiadna chýbajúca hodnota (`0` NA vo všetkých stĺpcoch) ani žiadny duplicitný kľúč (`0` duplicít). Panel je úplne vyvážený: každá z 27 krajín má presne 10 ročných pozorovaní (2014–2023). Absencia chýbajúcich hodnôt je výsledkom zámerného výberu obdobia pri sťahovaní dát: v starších rokoch (pred 2014) mal Eurostat pre viaceré štáty výpadky metodiky ICCS a za rok 2024 neboli pri sťahovaní zverejnené všetky hlásenia, preto sme panel obmedzili na úplné desaťročie 2014–2023 a žiadnu imputáciu sme nepotrebovali.
@@ -245,7 +254,89 @@ kriminalita <- kriminalita |>
 
 # EDA
 
-<!-- Doplní sa v ďalšom kroku -->
+## Súhrnné štatistiky, chýbanie a odľahlé hodnoty
+
+Najprv si pozrieme základné opisné štatistiky všetkých číselných premenných a pravidlom $1{,}5 \times IQR$ overíme nezvyčajné (odľahlé) hodnoty. Ako sme overili v predchádzajúcej časti, v dátach nechýba žiadna hodnota (`0` NA), takže rozdelenia ani vzťahy nie sú skreslené výpadkami hlásení.
+
+```{r}
+#| label: eda-suhrn
+# Základné opisné štatistiky všetkých šiestich číselných premenných
+kriminalita |>
+  select(kradeze_100k, hdp_na_obyv, nezamestnanost, urbanizacia, inflacia, hustota_obyv) |>
+  summary()
+```
+
+Priemer krádeží v EÚ (`1 143,7`) je vyšší než medián (`863,5`), čo naznačuje pravostranné zošikmenie rozdelenia. Veľké rozpätie vidno aj pri hustote obyvateľstva (od `18` vo Fínsku po `1 754` na Malte) a HDP na obyvateľa (od `23 455` po `136 772` USD PPP v Luxembursku).
+
+```{r}
+#| label: eda-odlahle
+# Kontrola odľahlých hodnôt závislej premennej pravidlom 1,5 * IQR
+q1_kradeze <- quantile(kriminalita$kradeze_100k, 0.25)
+q3_kradeze <- quantile(kriminalita$kradeze_100k, 0.75)
+horna_hranica <- q3_kradeze + 1.5 * (q3_kradeze - q1_kradeze)
+
+odlahle_kradeze <- kriminalita |>
+  filter(kradeze_100k > horna_hranica) |>
+  select(Krajina = krajina, Rok = rok, `Krádeže na 100 tis.` = kradeze_100k) |>
+  arrange(desc(`Krádeže na 100 tis.`))
+
+kable(odlahle_kradeze, digits = 1)
+```
+
+Nad hornou hranicou `{r} round(horna_hranica, 1)` krádeží na 100 000 obyvateľov leží **`{r} nrow(odlahle_kradeze)` pozorovaní**. Všetky patria Dánsku a Švédsku v rokoch 2014–2017 (maximum `4 456,4` v Dánsku v roku 2014). Pri hustote obyvateľstva výrazne vyčnieva Malta (`1 355` až `1 754` obyv./km²). Nejde o chyby merania, ale o skutočné rozdiely medzi severskými štátmi s vysokou mierou nahlasovania a ostrovným mestským štátom, preto tieto pozorovania z dát nevylučujeme.
+
+## Rozdelenie závislej premennej a vplyv pandémie
+
+```{r}
+#| label: eda-graf-histogram
+#| fig-width: 7
+#| fig-height: 4
+# Graf 1: Rozdelenie počtu registrovaných krádeží v krajinách EÚ-27
+priemer_kr <- mean(kriminalita$kradeze_100k)
+median_kr  <- median(kriminalita$kradeze_100k)
+
+ggplot(kriminalita, aes(x = kradeze_100k)) +
+  geom_histogram(bins = 24, fill = "#2c7fb8", color = "white") +
+  geom_vline(xintercept = median_kr, color = "black", linewidth = 0.9) +
+  geom_vline(xintercept = priemer_kr, color = "firebrick", linetype = "dashed", linewidth = 0.9) +
+  scale_x_continuous(labels = scales::label_number(big.mark = " ")) +
+  labs(
+    title = "Rozdelenie krádeží v EÚ je pravostranné: väčšina krajín je pod priemerom",
+    subtitle = "Plná čiara = medián (864), prerušovaná = priemer (1 144) krádeží na 100 tis. obyv.",
+    x = "Registrované krádeže (na 100 000 obyvateľov)",
+    y = "Počet pozorovaní (krajina × rok)",
+    caption = "Zdroj: Eurostat"
+  ) +
+  theme_minimal()
+```
+
+Rozdelenie počtu krádeží je pravostranné: polovica pozorovaní leží pod hranicou `864` prípadov na 100 000 obyvateľov, kým malá skupina štátov s hodnotami nad `2 500` ťahá priemer nahor na `1 144`.
+
+```{r}
+#| label: eda-graf-covid
+#| fig-width: 7
+#| fig-height: 4
+# Graf 2: Porovnanie krádeží pred pandémiou, počas pandémie a po pandémii
+ggplot(kriminalita, aes(x = obdobie_covid, y = kradeze_100k)) +
+  geom_boxplot(fill = "grey90", outlier.shape = NA) +
+  geom_point(
+    position = position_jitter(width = 0.15, seed = 2026),
+    alpha = 0.45,
+    color = "#2c7fb8",
+    size = 1.8
+  ) +
+  scale_y_continuous(labels = scales::label_number(big.mark = " ")) +
+  labs(
+    title = "Počas pandémie krádeže klesli o tretinu a po roku 2021 sa vrátili len čiastočne",
+    subtitle = "Medián EÚ-27 klesol z 994 (2014–2019) na 648 (2020–2021) a stúpol na 698 (2022–2023)",
+    x = "Obdobie",
+    y = "Registrované krádeže (na 100 000 obyvateľov)",
+    caption = "Zdroj: Eurostat"
+  ) +
+  theme_minimal()
+```
+
+Obmedzenie mobility počas pandémie COVID-19 (2020–2021) stlačilo medián krádeží z `994` na `648` prípadov na 100 000 obyvateľov; v rokoch 2022–2023 došlo k miernemu oživeniu (medián `698`, priemer `1 045`), no hodnoty zostávajú pod predpandemickou úrovňou.
 
 # Modely a predikcia
 
