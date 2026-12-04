@@ -338,6 +338,182 @@ ggplot(kriminalita, aes(x = obdobie_covid, y = kradeze_100k)) +
 
 Obmedzenie mobility počas pandémie COVID-19 (2020–2021) stlačilo medián krádeží z `994` na `648` prípadov na 100 000 obyvateľov; v rokoch 2022–2023 došlo k miernemu oživeniu (medián `698`, priemer `1 045`), no hodnoty zostávajú pod predpandemickou úrovňou.
 
+## Slovensko v porovnaní s EÚ-27
+
+```{r}
+#| label: eda-graf-casovy-vyvoj
+#| fig-width: 7.5
+#| fig-height: 4.2
+# 1. Priemer a medián EÚ-27 za každý rok
+eu_roky <- kriminalita |>
+  summarise(
+    `Priemer EÚ-27` = mean(kradeze_100k),
+    `Medián EÚ-27`  = median(kradeze_100k),
+    .by = rok
+  )
+
+# 2. Samostatná tabuľka len pre Slovensko
+sk_roky <- kriminalita |>
+  filter(geo == "SK") |>
+  select(rok, Slovensko = kradeze_100k)
+
+# 3. Spojenie a prevod do dlhého formátu pre graf s viacerými čiarami
+vyvoj_eu <- eu_roky |>
+  left_join(sk_roky, by = "rok") |>
+  pivot_longer(cols = -rok, names_to = "rad", values_to = "kradeze_100k")
+
+# Posledný rok pre popisky priamo pri čiarach
+popisky_2023 <- vyvoj_eu |>
+  filter(rok == 2023)
+
+# Graf 3: Vývoj krádeží na Slovensku oproti priemeru a mediánu EÚ-27
+ggplot(vyvoj_eu, aes(x = rok, y = kradeze_100k, color = rad)) +
+  geom_line(linewidth = 1.1) +
+  geom_point(size = 2.2) +
+  geom_text_repel(
+    data = popisky_2023,
+    aes(label = paste0(rad, ": ", round(kradeze_100k, 0))),
+    nudge_x = 0.25,
+    direction = "y",
+    hjust = 0,
+    size = 3.5,
+    show.legend = FALSE
+  ) +
+  scale_color_manual(
+    values = c(
+      "Slovensko"     = "firebrick",
+      "Priemer EÚ-27" = "#2c7fb8",
+      "Medián EÚ-27"  = "grey45"
+    )
+  ) +
+  scale_x_continuous(breaks = 2014:2023, limits = c(2014, 2025.2)) +
+  scale_y_continuous(labels = scales::label_number(big.mark = " "), limits = c(0, NA)) +
+  labs(
+    title = "Krádeže klesali v celej EÚ aj na Slovensku, od roku 2022 však mierne rastú",
+    subtitle = "Na Slovensku klesol ukazovateľ z 550 (2014) na 180 (2021) a v roku 2023 stúpol na 218",
+    x = "Rok",
+    y = "Registrované krádeže (na 100 000 obyvateľov)",
+    color = NULL,
+    caption = "Zdroj: Eurostat"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "none")
+```
+
+Slovensko sa počas celého desaťročia drží hlboko pod priemerom aj mediánom EÚ-27 a zaznamenalo pokles z `550` (2014) na `180` (2021), po ktorom však nasledoval mierny návrat na `218` prípadov na 100 000 obyvateľov v roku 2023.
+
+```{r}
+#| label: eda-graf-krajiny-2023
+#| fig-width: 7.5
+#| fig-height: 6.2
+# Graf 4: Poradie všetkých 27 krajín EÚ v roku 2023
+krajiny_2023 <- kriminalita |>
+  filter(rok == 2023) |>
+  mutate(krajina = fct_reorder(krajina, kradeze_100k))
+
+sk_2023_graf <- krajiny_2023 |>
+  filter(geo == "SK")
+
+priemer_2023 <- mean(krajiny_2023$kradeze_100k)
+
+ggplot(krajiny_2023, aes(x = kradeze_100k, y = krajina)) +
+  geom_col(fill = "grey70") +
+  geom_col(data = sk_2023_graf, fill = "firebrick") +
+  geom_vline(xintercept = priemer_2023, linetype = "dashed", color = "grey30") +
+  scale_x_continuous(labels = scales::label_number(big.mark = " ")) +
+  labs(
+    title = "V roku 2023 malo Slovensko 2. najnižší počet registrovaných krádeží v EÚ",
+    subtitle = "Červený stĺpec = Slovensko (218); prerušovaná čiara = priemer EÚ-27 (1 069)",
+    x = "Registrované krádeže v roku 2023 (na 100 000 obyvateľov)",
+    y = NULL,
+    caption = "Zdroj: Eurostat"
+  ) +
+  theme_minimal()
+```
+
+V roku 2023 je medzi krajinami EÚ vyše štyridsaťnásobný rozdiel: na čele sú Luxembursko (`2 785`), Švédsko (`2 737`), Dánsko (`2 672`) a Fínsko (`2 292`), kým na chvoste sú Slovensko (`218`, 26. miesto) a Cyprus (`61`). Jasne vidno rozdelenie medzi západnou/severnou a strednou/východnou Európou.
+
+## Vzťahy s vysvetľujúcimi premennými (overenie hypotéz v EDA)
+
+```{r}
+#| label: eda-graf-urbanizacia
+#| fig-width: 7.5
+#| fig-height: 4.5
+# Graf 5: Vzťah urbanizácie a počtu krádeží (Hypotéza H1)
+sk_data <- kriminalita |>
+  filter(geo == "SK")
+
+popisky_urb <- kriminalita |>
+  filter(rok == 2023, geo %in% c("SK", "LU", "SE", "DK", "MT", "NL", "RO", "CZ"))
+
+ggplot(kriminalita, aes(x = urbanizacia, y = kradeze_100k)) +
+  geom_point(alpha = 0.45, color = "grey50", size = 1.8) +
+  geom_point(data = sk_data, color = "firebrick", size = 2.4) +
+  geom_smooth(method = "lm", se = TRUE, color = "#2c7fb8", linewidth = 1) +
+  geom_text_repel(
+    data = popisky_urb,
+    aes(label = paste0(geo, " 2023")),
+    size = 3.2,
+    max.overlaps = 12
+  ) +
+  scale_y_continuous(labels = scales::label_number(big.mark = " ")) +
+  labs(
+    title = "Vyššia urbanizácia je najsilnejšie spojená s vyšším počtom krádeží (r = 0,56)",
+    subtitle = "Červené body = Slovensko (2014–2023); modrá priamka = lineárny trend cez celú EÚ-27",
+    x = "Podiel mestského obyvateľstva (%)",
+    y = "Registrované krádeže (na 100 000 obyvateľov)",
+    caption = "Zdroj: Eurostat, World Bank"
+  ) +
+  theme_minimal()
+```
+
+Urbanizácia má spomedzi všetkých faktorov najsilnejší kladný vzťah s počtom krádeží ($r = 0{,}56$), čo podporuje hypotézu **H1**. Slovensko leží v ľavom dolnom rohu grafu, keďže patrí medzi najmenej urbanizované krajiny EÚ (`53,2 %` v roku 2023).
+
+```{r}
+#| label: eda-graf-hdp
+#| fig-width: 7
+#| fig-height: 4
+# Graf 6: Vzťah HDP na obyvateľa a počtu krádeží (Hypotéza H3)
+ggplot(kriminalita, aes(x = hdp_na_obyv, y = kradeze_100k)) +
+  geom_point(alpha = 0.45, color = "grey50", size = 1.8) +
+  geom_point(data = sk_data, color = "firebrick", size = 2.4) +
+  geom_smooth(method = "lm", se = TRUE, color = "#2c7fb8", linewidth = 1) +
+  scale_x_continuous(labels = scales::label_number(big.mark = " ")) +
+  scale_y_continuous(labels = scales::label_number(big.mark = " ")) +
+  labs(
+    title = "Krajiny s vyšším HDP na obyvateľa evidujú v priemere viac krádeží (r = 0,47)",
+    subtitle = "Červené body = Slovensko (2014–2023)",
+    x = "HDP na obyvateľa (USD PPP, stále ceny)",
+    y = "Registrované krádeže (na 100 000 obyvateľov)",
+    caption = "Zdroj: Eurostat, World Bank"
+  ) +
+  theme_minimal()
+```
+
+Vzťah medzi HDP na obyvateľa a krádežami je stredne silný kladný ($r = 0{,}47$), čo je v súlade s hypotézou **H3** (v bohatších štátoch je viac hodnotného majetku aj vyššia miera nahlasovania).
+
+```{r}
+#| label: eda-graf-nezamestnanost
+#| fig-width: 7
+#| fig-height: 4
+# Graf 7: Vzťah miery nezamestnanosti a počtu krádeží (Hypotéza H2)
+ggplot(kriminalita, aes(x = nezamestnanost, y = kradeze_100k)) +
+  geom_point(alpha = 0.45, color = "grey50", size = 1.8) +
+  geom_point(data = sk_data, color = "firebrick", size = 2.4) +
+  geom_smooth(method = "lm", se = TRUE, color = "#2c7fb8", linewidth = 1) +
+  scale_y_continuous(labels = scales::label_number(big.mark = " ")) +
+  labs(
+    title = "Vyššia nezamestnanosť nevedie naprieč EÚ k vyššiemu počtu krádeží (r = −0,11)",
+    subtitle = "Červené body = Slovensko (2014–2023)",
+    x = "Miera nezamestnanosti (%)",
+    y = "Registrované krádeže (na 100 000 obyvateľov)",
+    caption = "Zdroj: Eurostat, World Bank"
+  ) +
+  theme_minimal()
+```
+
+Pri nezamestnanosti je sklon priamky mierne záporný ($r = -0{,}11$), čo je v rozpore s hypotézou **H2**: juhoeurópske štáty s vyššou nezamestnanosťou (Grécko, Španielsko) evidujú menej krádeží na 100 000 obyvateľov než bohaté severské štáty s nízkou nezamestnanosťou.
+
 # Modely a predikcia
 
 <!-- Doplní sa v ďalšom kroku -->
