@@ -514,9 +514,77 @@ ggplot(kriminalita, aes(x = nezamestnanost, y = kradeze_100k)) +
 
 Pri nezamestnanosti je sklon priamky mierne záporný ($r = -0{,}11$), čo je v rozpore s hypotézou **H2**: juhoeurópske štáty s vyššou nezamestnanosťou (Grécko, Španielsko) evidujú menej krádeží na 100 000 obyvateľov než bohaté severské štáty s nízkou nezamestnanosťou.
 
+## Korelačná matica a závery z EDA pre výber modelu
+
+```{r}
+#| label: eda-korelacia
+# Korelačná matica závislej premennej a všetkých šiestich prediktorov
+kor_matica <- kriminalita |>
+  select(kradeze_100k, rok, hdp_na_obyv, nezamestnanost, urbanizacia, inflacia, hustota_obyv) |>
+  cor() |>
+  round(3)
+
+kable(kor_matica)
+```
+
+**Závery z EDA pre modelovanie:**
+
+1.  **Prediktory majú rôzne mierky a miernu multikolinearitu:** HDP je v desiatkach tisíc USD, zatiaľ čo nezamestnanosť v percentách; navyše spolu korelujú dvojice `rok`–`inflacia` ($r = 0{,}69$), `urbanizacia`–`hustota_obyv` ($r = 0{,}51$) a `urbanizacia`–`hdp_na_obyv` ($r = 0{,}49$). V recepte `tidymodels` preto všetky prediktory štandardizujeme (`step_normalize()`) a popri lineárnej regresii (OLS) otestujeme aj regularizované modely **Ridge** a **LASSO**.
+2.  **Časový trend je dôležitý:** Keďže krádeže medzi rokmi 2014 a 2023 klesali ($r = -0{,}18$) a inflácia skokovo vzrástla v rokoch 2022–2023, zaradenie premennej `rok` do modelu pomôže oddeliť všeobecný klesajúci trend od krátkodobého vplyvu inflácie.
+3.  **Pravostranné zošikmenie cieľovej premennej:** Pri hodnotení presnosti zvolíme vopred **RMSE** ako hlavnú metriku (trestá veľké chyby pri štátoch s najvyššou kriminalitou), no zároveň budeme sledovať aj **MAE** (odolnejšiu voči extrémom) a $R^2$.
+
 # Modely a predikcia
 
-<!-- Doplní sa v ďalšom kroku -->
+## Rozdelenie vzorky a voľba metrík
+
+Pred akoukoľvek štandardizáciou alebo odhadom rozdelíme dáta na **tréningovú (75 %)** a **testovaciu (25 %)** vzorku so stratifikáciou podľa `kradeze_100k`, aby v oboch častiach zostalo zachované zošikmené rozdelenie závislej premennej. Pred každým náhodným krokom nastavujeme `set.seed(2026)`. Ako hlavnú metriku hodnotenia volíme vopred **RMSE** (doplnkovo sledujeme **MAE** a $R^2$). Keďže pracujeme s panelovými dátami (krajina × rok), náhodné stratifikované rozdelenie testuje schopnosť modelu vysvetliť štrukturálne rozdiely naprieč vzorkou; pri predpovedaní čisto budúcich rokov bez znalosti predošlej úrovne danej krajiny by mohla byť chyba o niečo vyššia.
+
+```{r}
+#| label: model-split
+# Príprava dát pre modelovanie: cieľová premenná a 6 číselných prediktorov
+data_model <- kriminalita |>
+  select(
+    kradeze_100k,
+    rok, hdp_na_obyv, nezamestnanost, urbanizacia, inflacia, hustota_obyv
+  )
+
+# Stratifikované rozdelenie 75 % tréning / 25 % test
+set.seed(2026)
+kriminalita_split <- initial_split(data_model, prop = 0.75, strata = kradeze_100k)
+kriminalita_train <- training(kriminalita_split)
+kriminalita_test  <- testing(kriminalita_split)
+
+# Kontrola veľkosti a podobnosti mediánov oboch vzoriek
+tibble(
+  Vzorka = c("Tréningová (75 %)", "Testovacia (25 %)"),
+  `Počet pozorovaní` = c(nrow(kriminalita_train), nrow(kriminalita_test)),
+  `Medián krádeží`   = c(median(kriminalita_train$kradeze_100k), median(kriminalita_test$kradeze_100k)),
+  `Priemer krádeží`  = c(mean(kriminalita_train$kradeze_100k), mean(kriminalita_test$kradeze_100k))
+) |>
+  kable(digits = 1)
+```
+
+Rozdelenie vytvorilo **202 tréningových** a **68 testovacích** pozorovaní s veľmi podobnými mediánmi (`863,6` oproti `903,8`) aj priemermi (`1 145,3` oproti `1 139,0`).
+
+## Ekonomická interpretácia základnej OLS regresie na tréningových dátach
+
+Na tréningovej vzorke si najprv pozrieme klasickú lineárnu regresiu `lm()` v pôvodných jednotkách, aby sa dali koeficienty priamo ekonomicky interpretovať.
+
+```{r}
+#| label: model-ols-raw
+# Odhad viacnásobnej lineárnej regresie v pôvodných jednotkách na tréningových dátach
+ols_povodne <- lm(kradeze_100k ~ ., data = kriminalita_train)
+
+# Tabuľka koeficientov a súhrnných ukazovateľov kvality modelu
+tidy(ols_povodne) |>
+  kable(digits = 4)
+
+glance(ols_povodne) |>
+  select(r.squared, adj.r.squared, sigma, statistic, p.value) |>
+  kable(digits = 3)
+```
+
+Na tréningových dátach vysvetľuje 6 prediktorov `51,3 %` variability počtu krádeží ($R^2 = 0{,}513$, korigované $R^2 = 0{,}498$). Pri nezmenených ostatných faktoroch súvisí nárast urbanizácie o **+1 percentuálny bod** v priemere s **+47,8 krádežami** na 100 000 obyvateľov ($p < 0{,}001$) a nárast HDP na obyvateľa o **+1 000 USD PPP** s **+7,4 krádežami** ($p = 0{,}002$). Naopak, `rok` má záporný trend (`−67,9` za rok), `nezamestnanost` záporný koeficient (`−44,0`) a `inflacia` po zohľadnení času nie je štatisticky významná ($p = 0{,}503$). Záporný parciálny koeficient pri `hustota_obyv` (`−1,14`) odzrkadľuje najmä extrémne husto osídlenú Maltu, ktorá má pri rovnakej urbanizácii menej krádeží než severské krajiny.
 
 # Interpretácia a odporúčanie
 
