@@ -586,6 +586,129 @@ glance(ols_povodne) |>
 
 Na tréningových dátach vysvetľuje 6 prediktorov `51,3 %` variability počtu krádeží ($R^2 = 0{,}513$, korigované $R^2 = 0{,}498$). Pri nezmenených ostatných faktoroch súvisí nárast urbanizácie o **+1 percentuálny bod** v priemere s **+47,8 krádežami** na 100 000 obyvateľov ($p < 0{,}001$) a nárast HDP na obyvateľa o **+1 000 USD PPP** s **+7,4 krádežami** ($p = 0{,}002$). Naopak, `rok` má záporný trend (`−67,9` za rok), `nezamestnanost` záporný koeficient (`−44,0`) a `inflacia` po zohľadnení času nie je štatisticky významná ($p = 0{,}503$). Záporný parciálny koeficient pri `hustota_obyv` (`−1,14`) odzrkadľuje najmä extrémne husto osídlenú Maltu, ktorá má pri rovnakej urbanizácii menej krádeží než severské krajiny.
 
+## Predspracovanie, krížová validácia a ladenie regularizácie
+
+V rámci `tidymodels` definujeme spoločný recept so štandardizáciou všetkých prediktorov (priemery a smerodajné odchýlky sa počítajú vždy iba z tréningovej časti, čím zabránime úniku informácie) a **10-násobnú stratifikovanú krížovú validáciu** na porovnanie troch modelov: **OLS**, **Ridge** (`mixture = 0`) a **LASSO** (`mixture = 1`).
+
+```{r}
+#| label: model-cv-setup
+# Vopred zvolená sada metrík: RMSE (primárna), MAE a R2
+regresne_metriky <- metric_set(rmse, mae, rsq)
+
+# 10-násobná stratifikovaná krížová validácia na tréningových dátach
+set.seed(2026)
+kriminalita_folds <- vfold_cv(kriminalita_train, v = 10, strata = kradeze_100k)
+
+# Spoločný recept: štandardizácia všetkých číselných prediktorov
+recept_kriminalita <- recipe(kradeze_100k ~ ., data = kriminalita_train) |>
+  step_normalize(all_numeric_predictors())
+
+# Mriežka penalizácie lambda od 0,1 po ~316 (30 hodnôt v logaritmickej škále)
+mriezka_lambda <- grid_regular(penalty(range = c(-1, 2.5)), levels = 30)
+```
+
+```{r}
+#| label: model-cv-odhad
+# 1. Lineárna regresia (OLS) na 10 zloženiach CV
+lm_wf <- workflow() |>
+  add_recipe(recept_kriminalita) |>
+  add_model(linear_reg() |> set_engine("lm"))
+
+lm_cv <- fit_resamples(
+  lm_wf,
+  resamples = kriminalita_folds,
+  metrics   = regresne_metriky
+)
+
+# 2. Ridge regresia (mixture = 0): ladenie parametra penalty cez CV
+ridge_wf <- workflow() |>
+  add_recipe(recept_kriminalita) |>
+  add_model(linear_reg(penalty = tune(), mixture = 0) |> set_engine("glmnet"))
+
+ridge_res <- tune_grid(
+  ridge_wf,
+  resamples = kriminalita_folds,
+  grid      = mriezka_lambda,
+  metrics   = regresne_metriky
+)
+
+# 3. LASSO regresia (mixture = 1): ladenie parametra penalty cez CV
+lasso_wf <- workflow() |>
+  add_recipe(recept_kriminalita) |>
+  add_model(linear_reg(penalty = tune(), mixture = 1) |> set_engine("glmnet"))
+
+lasso_res <- tune_grid(
+  lasso_wf,
+  resamples = kriminalita_folds,
+  grid      = mriezka_lambda,
+  metrics   = regresne_metriky
+)
+```
+
+```{r}
+#| label: model-cv-graf-ridge
+#| fig-width: 7
+#| fig-height: 3.6
+# Priebeh RMSE podľa sily penalizácie pri Ridge regresii
+autoplot(ridge_res, metric = "rmse") +
+  labs(
+    title = "Ridge regresia: najnižšia krížová chyba RMSE je pri miernej penalizácii",
+    x = "Penalizácia (lambda, log10 škála)",
+    y = "Priemerná RMSE z 10-násobnej CV",
+    caption = "Zdroj: Eurostat, World Bank"
+  ) +
+  theme_minimal()
+```
+
+```{r}
+#| label: model-cv-graf-lasso
+#| fig-width: 7
+#| fig-height: 3.6
+# Priebeh RMSE podľa sily penalizácie pri LASSO regresii
+autoplot(lasso_res, metric = "rmse") +
+  labs(
+    title = "LASSO regresia: krivka RMSE je v okolí minima plochá a potom stúpa",
+    x = "Penalizácia (lambda, log10 škála)",
+    y = "Priemerná RMSE z 10-násobnej CV",
+    caption = "Zdroj: Eurostat, World Bank"
+  ) +
+  theme_minimal()
+```
+
+Oba priebehy ukazujú, že pri nízkej až strednej penalizácii sa krížová chyba RMSE drží okolo hodnoty `628–630` a pri silnejšej penalizácii (nad $\lambda \approx 100$) začína rásť, keďže model príliš zmenšuje koeficienty. Vyberieme najlepšie hodnoty penalizácie podľa najnižšej RMSE z krížovej validácie (`select_best()`), a pre LASSO aj úspornejší model podľa pravidla jednej štandardnej chyby (`select_by_one_std_err()`), ktorý overí, či možno niektorý prediktor vyradiť bez straty presnosti.
+
+```{r}
+#| label: model-cv-porovnanie
+# Výber hyperparametrov výlučne podľa krížovej validácie
+ridge_best <- select_best(ridge_res, metric = "rmse")
+lasso_best <- select_best(lasso_res, metric = "rmse")
+lasso_1se  <- select_by_one_std_err(lasso_res, desc(penalty), metric = "rmse")
+
+# Získanie priemernej CV RMSE a jej štandardnej chyby pre každý model zvlášť
+cv_ols       <- collect_metrics(lm_cv)     |> filter(.metric == "rmse")
+cv_ridge     <- show_best(ridge_res, metric = "rmse", n = 1)
+cv_lasso     <- show_best(lasso_res, metric = "rmse", n = 1)
+cv_lasso_1se <- collect_metrics(lasso_res) |> filter(.metric == "rmse", .config == lasso_1se$.config)
+
+# Zloženie prehľadnej porovnávacej tabuľky z krížovej validácie
+porovnanie_cv <- tibble(
+  Model = c(
+    "Lineárna regresia (OLS)",
+    "Ridge (najlepšia CV RMSE)",
+    "LASSO (najlepšia CV RMSE)",
+    "LASSO (pravidlo 1 SE)"
+  ),
+  Penalty = c(NA, cv_ridge$penalty, cv_lasso$penalty, cv_lasso_1se$penalty),
+  `CV RMSE` = c(cv_ols$mean, cv_ridge$mean, cv_lasso$mean, cv_lasso_1se$mean),
+  `Štand. chyba (SE)` = c(cv_ols$std_err, cv_ridge$std_err, cv_lasso$std_err, cv_lasso_1se$std_err)
+) |>
+  arrange(`CV RMSE`)
+
+kable(porovnanie_cv, digits = 2)
+```
+
+Podľa krížovej validácie sú všetky tri základné modely veľmi blízko seba (`CV RMSE` okolo `628–629`), pričom rozdiel necelého bodu je výrazne menší než jedna štandardná chyba (`SE ≈ 24,3`). Zodpovedá to teórii: pri 202 pozorovaniach a len 6 mierne korelovaných prediktoroch prináša regularizácia skôr menšiu stabilizáciu než veľký rozdiel. Najnižšiu priemernú krížovú chybu RMSE má **Ridge (`628,4`)**, ktorý zvolíme ako hlavný predikčný model.
+
 # Interpretácia a odporúčanie
 
 <!-- Doplní sa v ďalšom kroku -->
