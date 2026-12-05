@@ -709,6 +709,178 @@ kable(porovnanie_cv, digits = 2)
 
 Podľa krížovej validácie sú všetky tri základné modely veľmi blízko seba (`CV RMSE` okolo `628–629`), pričom rozdiel necelého bodu je výrazne menší než jedna štandardná chyba (`SE ≈ 24,3`). Zodpovedá to teórii: pri 202 pozorovaniach a len 6 mierne korelovaných prediktoroch prináša regularizácia skôr menšiu stabilizáciu než veľký rozdiel. Najnižšiu priemernú krížovú chybu RMSE má **Ridge (`628,4`)**, ktorý zvolíme ako hlavný predikčný model.
 
+## Záverečné porovnanie na testovacej vzorke
+
+Testovaciu vzorku (`68` pozorovaní) použijeme **raz na záver** cez funkciu `last_fit()` a všetky modely porovnáme aj s **naivným základom**, ktorý každému pozorovaniu predpovie priemer tréningovej vzorky (`1 145,3` krádeží na 100 000 obyvateľov).
+
+```{r}
+#| label: model-test-vyhodnotenie
+# Naivný základ: každému testovaciemu pozorovaniu predpovieme priemer tréningovej vzorky
+priemer_train <- mean(kriminalita_train$kradeze_100k)
+chyba_naivny  <- kriminalita_test$kradeze_100k - priemer_train
+naivny_rmse   <- sqrt(mean(chyba_naivny^2))
+naivny_mae    <- mean(abs(chyba_naivny))
+
+# Finálny odhad na celom tréningu a jediné vyhodnotenie na testovacej vzorke
+lm_final         <- last_fit(lm_wf, split = kriminalita_split, metrics = regresne_metriky)
+ridge_final      <- ridge_wf |> finalize_workflow(ridge_best) |> last_fit(split = kriminalita_split, metrics = regresne_metriky)
+lasso_best_final <- lasso_wf |> finalize_workflow(lasso_best) |> last_fit(split = kriminalita_split, metrics = regresne_metriky)
+lasso_1se_final  <- lasso_wf |> finalize_workflow(lasso_1se)  |> last_fit(split = kriminalita_split, metrics = regresne_metriky)
+
+# Tabuľky metrík na testovacej vzorke (každá má 3 riadky: rmse, mae, rsq)
+m_ols       <- collect_metrics(lm_final)
+m_ridge     <- collect_metrics(ridge_final)
+m_lasso     <- collect_metrics(lasso_best_final)
+m_lasso_1se <- collect_metrics(lasso_1se_final)
+
+# Prehľadná porovnávacia tabuľka všetkých modelov na testovacej vzorke
+porovnanie_test <- tibble(
+  Model = c(
+    "Naivný základ (priemer tréningu)",
+    "Lineárna regresia (OLS)",
+    "Ridge (finálny model)",
+    "LASSO (najlepšia CV RMSE)",
+    "LASSO (pravidlo 1 SE)"
+  ),
+  RMSE = c(
+    naivny_rmse,
+    m_ols$.estimate[m_ols$.metric == "rmse"],
+    m_ridge$.estimate[m_ridge$.metric == "rmse"],
+    m_lasso$.estimate[m_lasso$.metric == "rmse"],
+    m_lasso_1se$.estimate[m_lasso_1se$.metric == "rmse"]
+  ),
+  MAE = c(
+    naivny_mae,
+    m_ols$.estimate[m_ols$.metric == "mae"],
+    m_ridge$.estimate[m_ridge$.metric == "mae"],
+    m_lasso$.estimate[m_lasso$.metric == "mae"],
+    m_lasso_1se$.estimate[m_lasso_1se$.metric == "mae"]
+  ),
+  `R²` = c(
+    NA,
+    m_ols$.estimate[m_ols$.metric == "rsq"],
+    m_ridge$.estimate[m_ridge$.metric == "rsq"],
+    m_lasso$.estimate[m_lasso$.metric == "rsq"],
+    m_lasso_1se$.estimate[m_lasso_1se$.metric == "rsq"]
+  )
+) |>
+  arrange(RMSE)
+
+kable(porovnanie_test, digits = 3)
+```
+
+Všetky regresné modely majú nižšiu chybu než naivný základ (`RMSE = 882,8`, `MAE = 692,3`). Najlepšie výsledky na testovacej vzorke dosiahol **Ridge** (`RMSE = 657,8`, `MAE = 522,8`, $R^2 = 0{,}445$), ktorý znižuje chybu RMSE oproti naivnému základu o **25,5 %**. Testovacia chyba (`657,8`) je len mierne vyššia než chyba z krížovej validácie (`628,4`), takže model nie je preučený.
+
+## Štandardizované koeficienty a porovnanie skutočných vs. predikovaných hodnôt
+
+Pretože všetky prediktory boli štandardizované na smerodajnú odchýlku `1`, veľkosť koeficientov priamo ukazuje relatívnu silu jednotlivých faktorov.
+
+```{r}
+#| label: model-koeficienty
+# Porovnanie štandardizovaných koeficientov OLS, Ridge a LASSO (1 SE)
+koef_ols <- lm_final |>
+  extract_workflow() |>
+  tidy() |>
+  select(term, OLS = estimate)
+
+koef_ridge <- ridge_final |>
+  extract_workflow() |>
+  tidy() |>
+  select(term, Ridge = estimate)
+
+koef_lasso_1se <- lasso_1se_final |>
+  extract_workflow() |>
+  tidy() |>
+  select(term, `LASSO (1 SE)` = estimate)
+
+koef_tabulka <- koef_ols |>
+  left_join(koef_ridge, by = "term") |>
+  left_join(koef_lasso_1se, by = "term") |>
+  filter(term != "(Intercept)") |>
+  arrange(desc(abs(Ridge)))
+
+kable(koef_tabulka, digits = 1)
+```
+
+Tabuľka štandardizovaných koeficientov ukazuje dve hlavné veci:
+
+- Urbanizácia (`+513` pri Ridge) je najsilnejší prediktor počtu krádeží, s takmer trojnásobným účinkom oproti HDP na obyvateľa (`+178`).
+- LASSO podľa pravidla 1 SE vynulovalo infláciu (`0,0`) a výrazne utlmilo nezamestnanosť (`−49,1`). Medziročná inflácia teda nepridáva novú predikčnú informáciu, keď je v modeli už zahrnutý časový trend `rok`.
+
+```{r}
+#| label: model-graf-predikcie
+#| fig-width: 6.5
+#| fig-height: 4.5
+# Predikcie finálneho modelu Ridge na testovacej vzorke
+predikcie_test <- collect_predictions(ridge_final) |>
+  select(skutocne = kradeze_100k, predikovane = .pred)
+
+# Graf skutočných vs. predikovaných hodnôt na testovacej vzorke
+ggplot(predikcie_test, aes(x = skutocne, y = predikovane)) +
+  geom_point(color = "#2c7fb8", alpha = 0.75, size = 2.4) +
+  geom_abline(slope = 1, intercept = 0, linetype = "dashed", color = "firebrick", linewidth = 0.9) +
+  scale_x_continuous(labels = scales::label_number(big.mark = " ")) +
+  scale_y_continuous(labels = scales::label_number(big.mark = " ")) +
+  labs(
+    title = "Model Ridge zachytáva hlavný trend, no extrémne hodnoty nad 3 000 podhodnocuje",
+    subtitle = "Testovacia vzorka (n = 68); prerušovaná priamka = dokonalá zhoda predikcie so skutočnosťou",
+    x = "Skutočné krádeže (na 100 000 obyvateľov)",
+    y = "Predikované krádeže (na 100 000 obyvateľov)",
+    caption = "Zdroj: Eurostat, World Bank"
+  ) +
+  theme_minimal()
+```
+
+Na grafe skutočných a predikovaných hodnôt leží väčšina pozorovaní v rozmedzí 200 až 2 000 krádeží v blízkosti 45-stupňovej priamky dokonalého odhadu. Najväčšie odchýlky vznikajú pri extrémne vysokých hodnotách nad 3 000 (severské štáty), ktoré lineárny model systematicky podhodnocuje.
+
+## Uloženie snímky pre dashboard
+
+Pre dashboard uložíme potrebné čísla, tabuľky a výsledky modelu do jedného súboru `data/dashboard_snimka.rds`, aby `dashboard.qmd` nesťahoval dáta z API ani znova nepočítal modely.
+
+```{r}
+#| label: ulozenie-snimky-dashboard
+# Príprava kľúčových čísel (KPI) a tabuliek pre dashboard
+krajiny_2023_tab <- kriminalita |>
+  filter(rok == 2023) |>
+  arrange(desc(kradeze_100k)) |>
+  mutate(poradie = row_number()) |>
+  select(poradie, geo, krajina, kradeze_100k, urbanizacia, hdp_na_obyv, nezamestnanost)
+
+sk_2023    <- krajiny_2023_tab |> filter(geo == "SK")
+ridge_rmse <- m_ridge$.estimate[m_ridge$.metric == "rmse"]
+ridge_mae  <- m_ridge$.estimate[m_ridge$.metric == "mae"]
+ridge_rsq  <- m_ridge$.estimate[m_ridge$.metric == "rsq"]
+koef_urb   <- coef(ols_povodne)[["urbanizacia"]]
+
+kpi_dashboard <- list(
+  sk_kradeze_2023  = sk_2023$kradeze_100k[1],
+  sk_poradie_2023  = sk_2023$poradie[1],
+  eu_priemer_2023  = mean(krajiny_2023_tab$kradeze_100k),
+  ridge_rmse       = ridge_rmse,
+  ridge_mae        = ridge_mae,
+  ridge_rsq        = ridge_rsq,
+  naivny_rmse      = naivny_rmse,
+  zlepsenie_pct    = 100 * (1 - ridge_rmse / naivny_rmse),
+  koef_urb_raw     = koef_urb,
+  pocet_pozorovani = nrow(kriminalita),
+  pocet_test       = nrow(kriminalita_test)
+)
+
+dir.create("data", showWarnings = FALSE)
+dashboard_snimka <- list(
+  kpi              = kpi_dashboard,
+  vyvoj_eu         = vyvoj_eu,
+  krajiny_2023     = krajiny_2023_tab,
+  porovnanie_test  = porovnanie_test,
+  koeficienty      = koef_tabulka,
+  predikcie_test   = predikcie_test,
+  datum_stiahnutia = datum_api,
+  datum_snimky     = Sys.Date()
+)
+
+saveRDS(dashboard_snimka, file.path("data", "dashboard_snimka.rds"))
+```
+
 # Interpretácia a odporúčanie
 
 <!-- Doplní sa v ďalšom kroku -->
